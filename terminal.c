@@ -3984,8 +3984,9 @@ term_set_window_title(struct terminal *term, const char *title)
     render_refresh_title(term);
     term->window_title_has_been_set = true;
 
-    /* A title change is a good moment to re-read the shell's cwd */
-    tab_refresh_title(term);
+    /* An agent's title can name the tab; a shell's retitle is also a good
+     * moment to re-read its cwd */
+    tab_on_window_title(term);
 }
 
 void

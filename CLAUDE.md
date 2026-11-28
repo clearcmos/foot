@@ -68,9 +68,19 @@ Only the fork's pure logic has unit tests (`tests/test-tab-*.c`,
 `tests/test-file-link.c`). `tab.c` and the window-state I/O in
 `terminal.c` have no test files of their own because they need a live
 compositor: move pure decisions out into small helpers (`tab-close.c`,
-`tab-pin.c`, `tab-activity.c`, `window-state.c`, `help-layout.c`,
-`file-link.c`) and test them there, and exercise the rest with the
-nested-compositor smoke run above. Upstream modules keep upstream's coverage.
+`tab-pin.c`, `tab-activity.c`, `tab-title.c`, `window-state.c`,
+`help-layout.c`, `file-link.c`) and test them there, and exercise the rest
+with the nested-compositor smoke run above. Upstream modules keep upstream's
+coverage.
+
+To see the tab bar in a smoke run, open two tabs (`foot --server`, then
+`footclient <cmd>` and `footclient --tab <cmd>`; one tab hides the bar) and
+screenshot with `spectacle -b -n -f -o <file>` inside the private session.
+Start that session as `env XDG_RUNTIME_DIR=<short private dir>
+dbus-run-session`: spectacle activates portals, and a private document
+portal on the live `/run/user/1000` makes the desktop's own one exit. Keep
+the directory path short, or the Wayland socket path passes the 108-byte
+limit. Spectacle's portals outlive the private bus; kill them afterwards.
 
 ## Distribution and changelog
 
@@ -113,6 +123,7 @@ Key implementation details:
 - `tab_bar_height()` returns physical pixels (`roundf(20 * scale)`). This value must be included in `set_size_from_grid()` and subtracted from available height in `render_resize()` margin calculations.
 - The bar's font is the regular font at its configured size (zoom-independent), loaded by `term_load_font_at_config_size()` and reloaded lazily by `window_ui_font()` in `render.c` when the DPI or scale changes. The help card shares it.
 - Tab titles show the shell's current working directory, read from `/proc/<pid>/cwd` via `term_shell_cwd()`. `$HOME` is collapsed to `~`. Titles are refreshed from `tab_on_output()` on PTY output (debounced to 250 ms, a cwd change always comes with a new prompt), on OSC 7, and on window title changes. Nothing polls `/proc` from the render path.
+- A tab whose foreground process is on `activity-pulse-processes` shows the window title that process set instead (Claude Code sets its conversation topic). `term_set_window_title()` calls `tab_on_window_title()`, which records the foreground pgid at that moment (`tab.title_pgid`) and whether it matched the list (`tab.title_from_agent`), reading `/proc` only when the pgid changes because spinners retitle many times a second. `title_from_agent()` in `tab.c` uses the title only while that same pgid holds the foreground, so a title left behind by an earlier program never shows; otherwise the cwd is used. Leading words made only of symbols (spinner and idle glyphs) are dropped by `tab_title_topic()`, pure and unit-tested in `tab-title.c` (`tests/test-tab-title.c`), so spinner frames do not change the label or redraw the bar. This works whether or not `activity-pulse` is enabled.
 - Unpinned tab widths are equal, dividing the bar width left after pinned tabs evenly (`tab_pin_widths()` in `tab-pin.c`). Remainder pixels go to the leftmost unpinned tabs. Cumulative x positions stored in `tab_bar.tab_x_ends` for mouse hit-testing in `input.c`.
 - Each tab is enclosed in a 1px border (all four sides) drawn with foreground color at `0x4000` alpha.
 - New tabs inherit the parent's `font_sizes` array so zoom level carries over.
@@ -233,6 +244,14 @@ The build enables `-Werror` - warnings are treated as errors. Uses `-fstrict-ali
 ## Decision log
 
 Dated reasons for choices that are not obvious from the code.
+
+- 2026-11-28: An agent tab is named from the window title the agent sets,
+  not from a local model summarizing the conversation. Claude Code already
+  sends its conversation topic as the title, so naming costs no resources
+  and the topic comes from a model that saw the whole conversation. The
+  title counts only while the process group that set it holds the
+  foreground, so a stale title from an earlier program cannot name the tab.
+  The gate reuses `activity-pulse-processes` instead of a new setting.
 
 - 2026-10-22: What the finished mark does is configurable
   (`activity-pulse-finish`), defaulting to `repeat`: a flash at the finish,

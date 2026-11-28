@@ -21,6 +21,7 @@
 #include "tab-activity.h"
 #include "tab-close.h"
 #include "tab-pin.h"
+#include "tab-title.h"
 #include "terminal.h"
 #include "util.h"
 #include "vt.h"
@@ -136,6 +137,26 @@ title_from_cwd(struct terminal *term)
     return xstrdup(path);
 }
 
+/*
+ * An agent's own title names what it is working on. Use it only while the
+ * process that set it still holds the foreground, so a title left behind
+ * by an earlier program never shows.
+ */
+static char *
+title_from_agent(const struct tab *tab)
+{
+    const struct terminal *term = tab->term;
+
+    if (!tab->title_from_agent || term->window_title == NULL ||
+        term_foreground_pgid(term) != tab->title_pgid)
+    {
+        return NULL;
+    }
+
+    const char *topic = tab_title_topic(term->window_title);
+    return topic != NULL ? xstrdup(topic) : NULL;
+}
+
 static struct tab *
 find_tab(const struct wl_window *win, const struct terminal *term)
 {
@@ -165,7 +186,10 @@ refresh_title(struct tab *tab)
 {
     clock_gettime(CLOCK_MONOTONIC, &tab->last_title_check);
 
-    char *new_title = title_from_cwd(tab->term);
+    char *new_title = title_from_agent(tab);
+    if (new_title == NULL)
+        new_title = title_from_cwd(tab->term);
+
     if (tab->title != NULL && strcmp(tab->title, new_title) == 0) {
         free(new_title);
         return false;
@@ -711,6 +735,27 @@ tab_refresh_title(struct terminal *term)
 {
     struct tab *tab = find_tab(term->window, term);
     if (tab != NULL && refresh_title(tab))
+        term->window->tab_bar.dirty = true;
+}
+
+void
+tab_on_window_title(struct terminal *term)
+{
+    struct tab *tab = find_tab(term->window, term);
+    if (tab == NULL)
+        return;
+
+    /* Spinners retitle many times a second; read /proc only when the
+     * process group changes */
+    const pid_t fg = term_foreground_pgid(term);
+    if (fg != tab->title_pgid) {
+        tab->title_pgid = fg;
+        tab->title_from_agent = fg > 0 &&
+            term_foreground_process_matches(
+                term, term->conf->tab_bar.activity_pulse_processes);
+    }
+
+    if (refresh_title(tab))
         term->window->tab_bar.dirty = true;
 }
 

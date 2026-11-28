@@ -339,6 +339,7 @@ executable(
   'tab-activity.c', 'tab-activity.h',
   'tab-close.c', 'tab-close.h',
   'tab-pin.c', 'tab-pin.h',
+  'tab-title.c', 'tab-title.h',
   'tab.c', 'tab.h',
   'spawn.c', 'spawn.h',
   'tokenize.c', 'tokenize.h',

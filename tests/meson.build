@@ -45,6 +45,13 @@ tab_activity_test = executable(
 
 test('tab-activity', tab_activity_test)
 
+tab_title_test = executable(
+  'test-tab-title',
+  'test-tab-title.c',
+  '../tab-title.c')
+
+test('tab-title', tab_title_test)
+
 window_state_test = executable(
   'test-window-state',
   'test-window-state.c',

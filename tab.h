@@ -32,6 +32,11 @@ struct tab {
     bool fg_activity_match;
     uint32_t fg_activity_color;         /* indicator color when matched */
     struct tab_activity_run activity;   /* working/done state while hidden */
+
+    /* Who set the terminal title: the foreground process group at the
+     * time, and whether that process is on activity-pulse-processes */
+    pid_t title_pgid;
+    bool title_from_agent;
 };
 
 typedef tll(struct tab) tab_list_t;
@@ -137,8 +142,13 @@ bool tab_toggle_pin(struct wl_window *win);
 /* Switch to a specific tab by index (0-based). */
 void tab_switch_to(struct wl_window *win, int index);
 
-/* Re-read the terminal's tab title from the shell's cwd. */
+/* Re-read the terminal's tab title: the topic in the title an agent set
+ * while it still holds the foreground, otherwise the shell's cwd. */
 void tab_refresh_title(struct terminal *term);
+
+/* The terminal's title changed: record which process set it, then
+ * refresh the tab title. */
+void tab_on_window_title(struct terminal *term);
 
 /* Get the tab index for a given terminal. Returns -1 if not found. */
 int tab_index_of(const struct wl_window *win, const struct terminal *term);

@@ -852,6 +852,13 @@ xdgtoken=95ebdfe56e4f47ddb5bba9d7dc3a2c35
 	Each name can be followed by *:RRGGBB* to give that process its own
 	indicator color. Names without a color use *activity-pulse-color*.
 
+	The tab of a matching process is also labeled with the terminal title
+	that process sets, minus any leading status glyphs such as a spinner,
+	instead of the working directory. The title is used only while the
+	process that set it stays in the foreground, so an agent's topic shows
+	as the tab name and a title left behind by an earlier program does not.
+	This happens whether or not *activity-pulse* is enabled.
+
 	Set this to the empty string (*""*) to match no processes.
 
 	Default: _claude:d97757,codex:10a37f,agy:1a73e8_ (Claude, Codex, and
