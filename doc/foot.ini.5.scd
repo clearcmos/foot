@@ -857,7 +857,9 @@ xdgtoken=95ebdfe56e4f47ddb5bba9d7dc3a2c35
 	instead of the working directory. The title is used only while the
 	process that set it stays in the foreground, so an agent's topic shows
 	as the tab name and a title left behind by an earlier program does not.
-	This happens whether or not *activity-pulse* is enabled.
+	This happens whether or not *activity-pulse* is enabled. Claude Code
+	sends its conversation topic as the title by default; Codex sends its
+	thread name when its *terminal_title* setting includes _thread-title_.
 
 	Set this to the empty string (*""*) to match no processes.
 
