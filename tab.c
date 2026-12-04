@@ -13,6 +13,8 @@
 #define LOG_ENABLE_DBG 0
 #include "log.h"
 
+#include "agent-report.h"
+#include "agent-status.h"
 #include "config.h"
 #include "fdm.h"
 #include "macros.h"
@@ -203,7 +205,9 @@ refresh_title(struct tab *tab)
 static void
 push_tab(struct tab_bar *tb, struct terminal *term)
 {
-    tll_push_back(tb->tabs, ((struct tab){.term = term}));
+    static uint32_t next_agent_id;
+    tll_push_back(tb->tabs,
+                  ((struct tab){.term = term, .agent_id = ++next_agent_id}));
     refresh_title(&tll_back(tb->tabs));
     tb->tab_count++;
     tb->dirty = true;
@@ -318,6 +322,9 @@ do_tab_switch(struct wl_window *win, struct tab *new_tab)
     if (new_term->window_title != NULL)
         xdg_toplevel_set_title(win->xdg_toplevel, new_term->window_title);
 
+    /* Showing a tab marks its finished agent seen */
+    agent_status_changed(new_term->wl->agent_status);
+
     LOG_DBG("switched to tab %d", tab_index_of(win, new_term));
 }
 
@@ -373,8 +380,8 @@ tab_attach(struct wl_window *win, struct terminal *new_term)
     /*
      * The bar appears with the second tab and takes its height from
      * every tab's grid. Later tabs leave the bar as it is. Titles of
-     * tabs that were alone may be stale: title refresh is only driven
-     * while the bar is shown.
+     * tabs that were alone may be stale: a lone tab refreshes its title
+     * only on output.
      */
     if (tb->tab_count == 2) {
         tll_foreach(tb->tabs, it) {
@@ -1015,6 +1022,19 @@ update_activity_visibility(const struct tab_bar *tb, struct tab *tab,
         &tab->activity, tb->split_mode || tab == tb->active, now);
 }
 
+/* The agent status report counts a tab as seen only while it is shown in
+ * the focused window: the active tab of a window in the background still
+ * reports */
+static void
+update_desk_visibility(const struct wl_window *win, struct tab *tab,
+                       int64_t now)
+{
+    const struct tab_bar *tb = &win->tab_bar;
+    tab_activity_set_visible(
+        &tab->desk,
+        win->is_activated && (tb->split_mode || tab == tb->active), now);
+}
+
 static int64_t
 ms_since(const struct timespec *t)
 {
@@ -1060,6 +1080,12 @@ refresh_fg_activity_match(struct tab *tab)
         tab_activity_process_color(
             conf->tab_bar.activity_pulse_processes, comm,
             conf->tab_bar.activity_pulse_color, &tab->fg_activity_color);
+    if (tab->fg_activity_match) {
+        /* A process name is at most 15 bytes (TASK_COMM_LEN) */
+        const size_t len = strnlen(comm, sizeof(tab->agent) - 1);
+        memcpy(tab->agent, comm, len);
+        tab->agent[len] = '\0';
+    }
     return tab->fg_activity_match;
 }
 
@@ -1166,9 +1192,14 @@ tab_on_output(struct terminal *term)
         return;
 
     const int64_t now = now_ms();
+    const uint32_t quiet_ms = term->conf->tab_bar.activity_pulse_quiet_ms;
     update_activity_visibility(tb, tab, now);
-    tab_activity_record_output(
-        &tab->activity, now, term->conf->tab_bar.activity_pulse_quiet_ms);
+    tab_activity_record_output(&tab->activity, now, quiet_ms);
+
+    update_desk_visibility(term->window, tab, now);
+    tab_activity_record_output(&tab->desk, now, quiet_ms);
+    if (!tab->desk.visible)
+        agent_status_changed(term->wl->agent_status);
 
     if (!tab->activity.visible && !tb->pulse_timer_ticking) {
         tb->dirty = true;
@@ -1200,4 +1231,62 @@ tab_bar_activity_state(struct tab_bar *tb, struct tab *tab,
             conf->tab_bar.activity_pulse_repeat_ms);
     }
     return state;
+}
+
+bool
+tab_agent_report(struct terminal *term, int64_t now,
+                 struct agent_report_entry *entry, bool *changing)
+{
+    *changing = false;
+
+    struct wl_window *win = term->window;
+    struct tab *tab = find_tab(win, term);
+    if (tab == NULL || tab->agent[0] == '\0')
+        return false;
+
+    const struct config *conf = term->conf;
+    const uint32_t quiet_ms = conf->tab_bar.activity_pulse_quiet_ms;
+    update_desk_visibility(win, tab, now);
+
+    /* Steady: the report has no animation, so a finished tab does not
+     * change again until it is shown */
+    *changing = tab_activity_next_change(
+        &tab->desk, now, quiet_ms, TAB_ACTIVITY_FINISH_STEADY,
+        conf->tab_bar.activity_pulse_repeat_ms) == 0;
+
+    const enum tab_activity_state state =
+        tab_activity_state(&tab->desk, now, quiet_ms);
+    if (state == TAB_ACTIVITY_NONE)
+        return false;
+
+    const bool working = state == TAB_ACTIVITY_WORKING;
+    *entry = (struct agent_report_entry){
+        .id = tab->agent_id,
+        .agent = tab->agent,
+        .color = tab->fg_activity_color,
+        .state = working ? AGENT_REPORT_WORKING : AGENT_REPORT_DONE,
+        .since = working
+            ? tab->desk.run_start
+            : now - tab_activity_done_age(&tab->desk, now, quiet_ms),
+        .title = tab->title,
+        .window = win->tag,
+    };
+    return true;
+}
+
+bool
+tab_agent_focus(struct wayland *wayl, uint32_t id)
+{
+    tll_foreach(wayl->terms, it) {
+        struct terminal *term = it->item;
+        struct wl_window *win = term->window;
+        const struct tab *tab = find_tab(win, term);
+        if (tab == NULL || tab->agent_id != id)
+            continue;
+
+        /* In split mode every pane is already shown; focus it anyway */
+        tab_switch_to(win, tab_index_of(win, term));
+        return true;
+    }
+    return false;
 }

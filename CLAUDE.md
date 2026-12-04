@@ -65,11 +65,12 @@ clang-format would turn every upstream merge into conflicts.
 
 Only the fork's pure logic has unit tests (`tests/test-tab-*.c`,
 `tests/test-window-state.c`, `tests/test-help-layout.c`,
-`tests/test-file-link.c`). `tab.c` and the window-state I/O in
+`tests/test-file-link.c`, `tests/test-agent-report.c`). `tab.c`,
+`agent-status.c` and the window-state I/O in
 `terminal.c` have no test files of their own because they need a live
 compositor: move pure decisions out into small helpers (`tab-close.c`,
 `tab-pin.c`, `tab-activity.c`, `tab-title.c`, `window-state.c`,
-`help-layout.c`, `file-link.c`) and test them there, and exercise the rest
+`help-layout.c`, `file-link.c`, `agent-report.c`) and test them there, and exercise the rest
 with the nested-compositor smoke run above. Upstream modules keep upstream's
 coverage.
 
@@ -177,6 +178,54 @@ Ctrl+A select-all behavior: when the foreground process name is listed in `[main
 
 Right-click context menu on tab bar: right-clicking a tab opens a small menu with a single `Close Tab` item. State (`ctx_menu_*`) lives on `tab_bar`. Rendered via `OVERLAY_TAB_MENU` in `render_overlay()` at the click anchor (clamped to window bounds). While the menu is open, `wl_pointer_button` and `wl_pointer_motion` short-circuit through `tab_ctx_menu_handle_click()` and `tab_ctx_menu_update_hover()` regardless of which surface the pointer is over (overlay subsurface has empty input region, so events land on the underlying grid/tab-bar surface). Any keypress dismisses (handled in `key_press_release()` before the help-overlay check). `tab_close_at_index()` implements the action; `tab_close_active()` is now a thin wrapper around the shared `tab_close_internal()` so non-active-tab closes work too.
 
+## Agent status report (custom feature)
+
+foot publishes its agent tabs for desktop widgets (the Agent Status panel
+widget in the user's system repo reads it). `agent-status.c/h` owns the I/O:
+one timerfd, the report file `$XDG_RUNTIME_DIR/foot-agents/<pid>.json`
+(written to a dot-prefixed temp file and renamed, so watchers see one
+`IN_MOVED_TO`), and the control FIFO `<pid>.ctl`. The state lives on
+`struct wayland` (`wayl->agent_status`, NULL without `XDG_RUNTIME_DIR`).
+`agent-report.c/h` is pure and unit-tested (`tests/test-agent-report.c`):
+the JSON writer, with control characters in titles escaped, and the
+`focus <id>` parser.
+
+- Each tab carries a second `struct tab_activity_run`, `tab.desk`, fed from
+  `tab_on_output()` next to the tab bar's `tab.activity`. The difference is
+  visibility: the bar treats the active tab as visible, while `desk` counts
+  a tab as seen only when its window is activated too
+  (`update_desk_visibility()`, using `wl_window.is_activated`, set from the
+  acked configure in `xdg_surface_configure()`). A finish in the active tab
+  of a window in the background is therefore reported until that window is
+  focused.
+- `tab_on_output()` now runs for windows with one tab as well (the call in
+  `fdm_ptmx()` used to require two), so a lone agent window reports. Its
+  title refresh then runs too; the bar ignores `dirty` with one tab.
+- `agent_status_changed()` arms the timer for 50 ms unless it is armed, so
+  calling it on every agent output is a flag check. Callers: agent output in
+  an unseen tab, `do_tab_switch()`, a change of `is_activated`, and
+  `term_destroy()`. The check (`check()`) asks `tab_agent_report()` for
+  each terminal, writes the JSON only when it differs from the last one
+  written (wall clock offsets are re-taken only when they drift by more
+  than a second, so unchanged state writes nothing), and re-arms every
+  250 ms while any unseen tab is mid-run, since working (after 1 s) and
+  done (after `activity-pulse-quiet-ms`) follow from time passing.
+- Each tab gets `tab.agent_id` from a process-wide counter in `push_tab()`;
+  `tab.agent` keeps the process name from the last classification, so an
+  entry keeps its name after the agent exits.
+- The FIFO is created with the first report, opened read end non-blocking
+  plus a write end foot holds itself, so it never reads EOF. `focus <id>`
+  calls `tab_agent_focus()`, which switches tabs; raising the window is the
+  compositor's job, which the widget does with a KWin script.
+- With no `toplevel-tag` configured, `wayl_win_init()` tags each window
+  `foot-<pid>-<n>` so the report's `window` field names a window KWin
+  scripts can find (`Window.tag`).
+- Nothing is created before the first report. `agent_status_destroy()`
+  removes both files from `wayl_destroy()`. A foot server killed with
+  SIGTERM while a window has two tabs crashes in `wayl_win_destroy()`
+  before that (upstream fork bug, present before this feature), leaving the
+  files behind; readers must ignore reports whose pid is not a live foot.
+
 ## Split pane mode (custom feature, WIP)
 
 Ctrl+E toggles between tabbed and split-pane view. In split mode, all tabs become simultaneously visible panes arranged in a grid layout.
@@ -246,6 +295,16 @@ The build enables `-Werror` - warnings are treated as errors. Uses `-fstrict-ali
 ## Decision log
 
 Dated reasons for choices that are not obvious from the code.
+
+- 2026-12-04: Agent state reaches the desktop through a file foot writes,
+  not through hooks in each agent. foot already knows which agent runs in
+  each tab, its color, and when it finished, and it alone knows when the
+  user has looked at a tab, which is what clears the mark. Hooks would need
+  three integrations and could only clear on the next prompt. A file plus
+  inotify needs no D-Bus dependency in foot and lets a QML widget long-poll
+  with one helper process per change. Seen means shown in the focused
+  window, not just the active tab, because the widget matters most while
+  the user is in another application.
 
 - 2026-11-28: An agent tab is named from the window title the agent sets,
   not from a local model summarizing the conversation. Claude Code already

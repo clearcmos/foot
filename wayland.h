@@ -409,6 +409,7 @@ struct wl_window {
     tll(struct wl_url) urls;
 
     bool is_configured;
+    bool is_activated;  /* has keyboard focus, as last acked */
     bool is_fullscreen;
     bool is_maximized;
     bool is_resizing;
@@ -446,13 +447,19 @@ struct wl_window {
 
     int resize_timeout_fd;
 
+    /* The xdg toplevel tag sent for this window, "" for none */
+    char tag[64];
+
     struct tab_bar tab_bar;
 };
 
 struct terminal;
+struct agent_status;
+
 struct wayland {
     struct fdm *fdm;
     struct key_binding_manager *key_binding_manager;
+    struct agent_status *agent_status;
 
     int fd;
 

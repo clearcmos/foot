@@ -8,6 +8,7 @@ This is a personal fork of [foot](https://codeberg.org/dnkl/foot) with custom mo
 
 - Multi-tab support: tab bar, per-tab cwd titles, process teardown on close, right-click context menu, `footclient --tab`
 - Background-tab activity indicator for foreground processes such as coding agents, with per-process colors
+- Agent status report for desktop widgets: `$XDG_RUNTIME_DIR/foot-agents/<pid>.json` lists the agent tabs that are working or finished unseen, a FIFO beside it switches to one of them, and each window gets a unique `toplevel-tag` (unless one is configured) so a widget can raise it
 - Tabs running one of those processes are named after the title it sets (for example a coding agent's conversation topic) instead of the working directory
 - Pinned tabs (Ctrl+D): compact square tabs kept at the far left
 - Split pane mode (Ctrl+E): all tabs shown as simultaneously visible panes

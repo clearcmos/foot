@@ -1,3 +1,10 @@
+agent_report_test = executable(
+  'test-agent-report',
+  'test-agent-report.c',
+  '../agent-report.c')
+
+test('agent-report', agent_report_test)
+
 config_test = executable(
   'test-config',
   'test-config.c',

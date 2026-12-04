@@ -315,6 +315,8 @@ endif
 
 executable(
   'foot',
+  'agent-report.c', 'agent-report.h',
+  'agent-status.c', 'agent-status.h',
   'async.c', 'async.h',
   'box-drawing.c', 'box-drawing.h',
   'config.c', 'config.h',

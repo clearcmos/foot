@@ -23,6 +23,7 @@
 #define LOG_ENABLE_DBG 0
 #include "log.h"
 
+#include "agent-status.h"
 #include "async.h"
 #include "commands.h"
 #include "config.h"
@@ -302,8 +303,10 @@ fdm_ptmx(struct fdm *fdm, int fd, int events, void *data)
 
         xassert(term->interactive_resizing.grid == NULL);
 
-        /* The tab title and activity indicator follow the PTY output */
-        if (term->window != NULL && term->window->tab_bar.tab_count > 1)
+        /* The tab title, the activity indicator and the agent status
+         * report follow the PTY output. A window with one tab still has
+         * its tab, so the report covers it. */
+        if (term->window != NULL)
             tab_on_output(term);
 
         vt_from_slave(term, buf, count);
@@ -2112,6 +2115,9 @@ term_destroy(struct terminal *term)
             break;
         }
     }
+
+    /* Its line leaves the agent status report */
+    agent_status_changed(term->wl->agent_status);
 
     del_utmp_record(term->conf, term->reaper, term->ptmx);
 

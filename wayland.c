@@ -24,6 +24,7 @@
 #define LOG_ENABLE_DBG 0
 #include "log.h"
 
+#include "agent-status.h"
 #include "config.h"
 #include "terminal.h"
 #include "ime.h"
@@ -1143,6 +1144,12 @@ xdg_surface_configure(void *data, struct xdg_surface *xdg_surface,
     else
         term_visual_focus_out(term);
 
+    /* Focusing the window marks its shown agent tab seen */
+    if (win->is_activated != win->configure.is_activated) {
+        win->is_activated = win->configure.is_activated;
+        agent_status_changed(term->wl->agent_status);
+    }
+
     /*
      * Update opaque region if fullscreen state changed, also need to
      * render, since we use different buffer types with and without
@@ -1883,6 +1890,7 @@ wayl_init(struct fdm *fdm, struct key_binding_manager *key_binding_manager,
         goto out;
     }
 
+    wayl->agent_status = agent_status_init(fdm, wayl);
     return wayl;
 
 out:
@@ -1907,6 +1915,8 @@ wayl_destroy(struct wayland *wayl)
     }
 
     tll_free(wayl->terms);
+
+    agent_status_destroy(wayl->agent_status);
 
     fdm_hook_del(wayl->fdm, &fdm_hook, FDM_HOOK_PRIORITY_LOW);
 
@@ -2077,9 +2087,21 @@ wayl_win_init(struct terminal *term, const char *token)
             /* TODO: the description is recommended to be the tag, but translated */
             xdg_toplevel_tag_manager_v1_set_toplevel_description(
                 wayl->toplevel_tag_manager, win->xdg_toplevel, conf->toplevel_tag);
+            snprintf(win->tag, sizeof(win->tag), "%s", conf->toplevel_tag);
         } else {
             LOG_WARN("compositor does not implement the xdg-toplevel-tag protocol");
         }
+    } else if (wayl->toplevel_tag_manager != NULL) {
+        /*
+         * No tag configured: give each window its own, so the agent
+         * status report can name the window a tab is in and a desktop
+         * widget can ask the compositor to raise it.
+         */
+        static unsigned window_serial;
+        snprintf(win->tag, sizeof(win->tag), "foot-%ld-%u",
+                 (long)getpid(), ++window_serial);
+        xdg_toplevel_tag_manager_v1_set_toplevel_tag(
+            wayl->toplevel_tag_manager, win->xdg_toplevel, win->tag);
     }
 #endif
 

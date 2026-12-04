@@ -8,7 +8,9 @@
 
 #include "tab-activity.h"
 
+struct agent_report_entry;
 struct terminal;
+struct wayland;
 struct wl_window;
 struct wl_callback;
 struct wl_surface;
@@ -32,6 +34,13 @@ struct tab {
     bool fg_activity_match;
     uint32_t fg_activity_color;         /* indicator color when matched */
     struct tab_activity_run activity;   /* working/done state while hidden */
+
+    /* The agent status report (agent-status.c): the tab's id there, the
+     * process it last matched, and its working/done state while not
+     * shown in the focused window */
+    uint32_t agent_id;
+    char agent[32];
+    struct tab_activity_run desk;
 
     /* Who set the terminal title: the foreground process group at the
      * time, and whether that process is on activity-pulse-processes */
@@ -197,3 +206,15 @@ void tab_on_output(struct terminal *term);
 enum tab_activity_state tab_bar_activity_state(struct tab_bar *tb,
                                                struct tab *tab,
                                                double *flash_level);
+
+/* The terminal's line in the agent status report, as of now (monotonic
+ * ms; *entry->since is monotonic too). Returns false when the tab has
+ * nothing to report: no agent ever ran in it, or it is idle or seen.
+ * *changing is set while its state can change without further output (a
+ * run of output in progress while not seen), whether or not it reports. */
+bool tab_agent_report(struct terminal *term, int64_t now,
+                      struct agent_report_entry *entry, bool *changing);
+
+/* Shows the tab with this agent report id in its window. Returns false
+ * when no tab has it. Raising the window is the compositor's business. */
+bool tab_agent_focus(struct wayland *wayl, uint32_t id);
