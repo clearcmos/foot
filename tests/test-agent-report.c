@@ -129,9 +129,50 @@ test_parse_focus(void)
     return true;
 }
 
+static bool
+run_is(const char *line, const char *expected)
+{
+    char path[32] = "untouched";
+    return agent_report_parse_run(line, strlen(line), path, sizeof(path)) &&
+        strcmp(path, expected) == 0;
+}
+
+static bool
+run_rejected(const char *line)
+{
+    char path[32] = "untouched";
+    return !agent_report_parse_run(line, strlen(line), path, sizeof(path)) &&
+        strcmp(path, "untouched") == 0;
+}
+
+static bool
+test_parse_run(void)
+{
+    CHECK(run_is("run /x", "/x"));
+    CHECK(run_is("run /run/user/1000/a-b_c.sh", "/run/user/1000/a-b_c.sh"));
+    /* 31 bytes is the most a 32-byte buffer holds */
+    CHECK(run_is("run /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                 "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+
+    CHECK(run_rejected("run /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+    CHECK(run_rejected(""));
+    CHECK(run_rejected("run"));
+    CHECK(run_rejected("run "));
+    CHECK(run_rejected("run x"));
+    CHECK(run_rejected("run ./x"));
+    CHECK(run_rejected("run /a b"));
+    CHECK(run_rejected("run /a\tb"));
+    CHECK(run_rejected("run /a\x7f"));
+    CHECK(run_rejected("run /\xc3\xa9"));
+    CHECK(run_rejected("Run /x"));
+    CHECK(run_rejected("focus 1"));
+    return true;
+}
+
 int
 main(void)
 {
     return test_empty() && test_entries() && test_escaping() &&
-        test_long_title() && test_parse_focus() ? 0 : 1;
+        test_long_title() && test_parse_focus() && test_parse_run()
+        ? 0 : 1;
 }

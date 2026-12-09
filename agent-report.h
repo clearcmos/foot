@@ -43,3 +43,12 @@ char *agent_report_json(long pid, const struct agent_report_entry *entries,
  * for a well-formed focus command.
  */
 bool agent_report_parse_focus(const char *line, size_t len, uint32_t *id);
+
+/*
+ * "run <path>" asks foot to open a new tab running the executable at
+ * path. The path must be absolute, printable ASCII without spaces, and
+ * shorter than path_size. Returns true and stores the NUL-terminated
+ * path for a well-formed run command.
+ */
+bool agent_report_parse_run(const char *line, size_t len, char *path,
+                            size_t path_size);

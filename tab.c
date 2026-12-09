@@ -397,8 +397,10 @@ tab_attach(struct wl_window *win, struct terminal *new_term)
     LOG_INFO("new tab attached (total: %d)", tb->tab_count);
 }
 
-bool
-tab_new(struct terminal *term)
+/* A new tab in term's window, in term's shell cwd, running argv (the
+ * configured shell when argc is 0) */
+static bool
+tab_spawn(struct terminal *term, int argc, char *const *argv)
 {
     struct wl_window *win = term->window;
 
@@ -410,7 +412,7 @@ tab_new(struct terminal *term)
         term->foot_exe, cwd,
         NULL,  /* token */
         NULL,  /* pty_path */
-        0, NULL, NULL,  /* argc, argv, envp - use defaults from conf */
+        argc, argv, NULL,  /* envp - use defaults */
         term->shutdown.cb, term->shutdown.cb_data,
         win);  /* reuse existing window */
 
@@ -421,6 +423,12 @@ tab_new(struct terminal *term)
 
     tab_attach(win, new_term);
     return true;
+}
+
+bool
+tab_new(struct terminal *term)
+{
+    return tab_spawn(term, 0, NULL);
 }
 
 void
@@ -1272,6 +1280,33 @@ tab_agent_report(struct terminal *term, int64_t now,
         .window = win->tag,
     };
     return true;
+}
+
+bool
+tab_run(struct wayland *wayl, const char *path)
+{
+    /* The focused window, else the first one */
+    struct terminal *target = NULL;
+    tll_foreach(wayl->terms, it) {
+        struct terminal *term = it->item;
+        if (term->window == NULL)
+            continue;
+        if (target == NULL || term->window->is_activated) {
+            target = term;
+            if (term->window->is_activated)
+                break;
+        }
+    }
+    if (target == NULL)
+        return false;
+
+    /* The window's shown tab, for the cwd */
+    struct wl_window *win = target->window;
+    if (win->tab_bar.active != NULL && win->tab_bar.active->term != NULL)
+        target = win->tab_bar.active->term;
+
+    char *argv[] = {(char *)path, NULL};
+    return tab_spawn(target, 1, argv);
 }
 
 bool

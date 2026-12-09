@@ -188,7 +188,7 @@ one timerfd, the report file `$XDG_RUNTIME_DIR/foot-agents/<pid>.json`
 `struct wayland` (`wayl->agent_status`, NULL without `XDG_RUNTIME_DIR`).
 `agent-report.c/h` is pure and unit-tested (`tests/test-agent-report.c`):
 the JSON writer, with control characters in titles escaped, and the
-`focus <id>` parser.
+`focus <id>` and `run <path>` parsers.
 
 - Each tab carries a second `struct tab_activity_run`, `tab.desk`, fed from
   `tab_on_output()` next to the tab bar's `tab.activity`. The difference is
@@ -213,14 +213,22 @@ the JSON writer, with control characters in titles escaped, and the
 - Each tab gets `tab.agent_id` from a process-wide counter in `push_tab()`;
   `tab.agent` keeps the process name from the last classification, so an
   entry keeps its name after the agent exits.
-- The FIFO is created with the first report, opened read end non-blocking
-  plus a write end foot holds itself, so it never reads EOF. `focus <id>`
-  calls `tab_agent_focus()`, which switches tabs; raising the window is the
+- The FIFO is created at startup, so a window that never ran an agent still
+  takes commands. It is opened read end non-blocking plus a write end foot
+  holds itself, so it never reads EOF. `focus <id>` calls
+  `tab_agent_focus()`, which switches tabs; raising the window is the
   compositor's job, which the widget does with a KWin script.
+- `run <path>` calls `tab_run()`: a new tab in the focused window (else the
+  first), in the shown tab's shell cwd, running the executable at `path` as
+  its only argv (`tab_spawn()`, which `tab_new()` shares). The path must be
+  absolute, printable ASCII with no spaces, and fit the 128-byte command
+  buffer; anything else is logged and ignored. The caller writes a script
+  and passes its path, so no quoting crosses the FIFO. The user's system
+  repo uses it for a notification's Ask Claude button (`bin/ask-claude`).
 - With no `toplevel-tag` configured, `wayl_win_init()` tags each window
   `foot-<pid>-<n>` so the report's `window` field names a window KWin
   scripts can find (`Window.tag`).
-- Nothing is created before the first report. `agent_status_destroy()`
+- The report file is not created before the first report. `agent_status_destroy()`
   removes both files from `wayl_destroy()`. A foot server killed with
   SIGTERM while a window has two tabs crashes in `wayl_win_destroy()`
   before that (upstream fork bug, present before this feature), leaving the

@@ -84,7 +84,7 @@ arm(struct agent_status *as, int64_t delay_ms)
 
 static bool fdm_ctl(struct fdm *fdm, int fd, int events, void *data);
 
-/* The directory and the control FIFO, created with the first report */
+/* The directory and the control FIFO, created at startup */
 static bool
 create_files(struct agent_status *as)
 {
@@ -217,13 +217,17 @@ static void
 run_command(struct agent_status *as, const char *line, size_t len)
 {
     uint32_t id;
-    if (!agent_report_parse_focus(line, len, &id)) {
+    char path[sizeof(as->ctl_buf)];
+    if (agent_report_parse_focus(line, len, &id)) {
+        if (!tab_agent_focus(as->wayl, id))
+            LOG_DBG("focus %u: no such agent tab", id);
+    } else if (agent_report_parse_run(line, len, path, sizeof(path))) {
+        if (!tab_run(as->wayl, path))
+            LOG_WARN("run %s: no window to open a tab in", path);
+    } else {
         LOG_WARN("ignoring unknown agent control command: %.*s",
                  (int)len, line);
-        return;
     }
-    if (!tab_agent_focus(as->wayl, id))
-        LOG_DBG("focus %u: no such agent tab", id);
 }
 
 static bool
@@ -295,6 +299,10 @@ agent_status_init(struct fdm *fdm, struct wayland *wayl)
         agent_status_destroy(as);
         return NULL;
     }
+
+    /* The FIFO from the start, so "run" reaches a window with no agent
+     * tab; the report waits for something to report */
+    create_files(as);
     return as;
 }
 

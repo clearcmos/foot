@@ -6,12 +6,12 @@
 /*
  * Publishes the state of every agent tab (working, or finished and not
  * seen yet) to $XDG_RUNTIME_DIR/foot-agents/<pid>.json for desktop
- * widgets, and takes "focus <id>" commands on the FIFO <pid>.ctl beside
- * it. A tab counts as seen while it is shown in the focused window. The
+ * widgets, and takes "focus <id>" and "run <path>" commands on the FIFO
+ * <pid>.ctl beside it. A tab counts as seen while it is shown in the focused window. The
  * report format and the command parser live in agent-report.c.
  *
- * Nothing is created until the first agent tab has something to report,
- * and both files are removed when foot exits.
+ * The FIFO is created at startup, the report once the first agent tab
+ * has something to report; both are removed when foot exits.
  */
 
 struct fdm;

@@ -130,3 +130,29 @@ agent_report_parse_focus(const char *line, size_t len, uint32_t *id)
     *id = (uint32_t)value;
     return true;
 }
+
+bool
+agent_report_parse_run(const char *line, size_t len, char *path,
+                       size_t path_size)
+{
+    static const char prefix[] = "run ";
+    const size_t prefix_len = sizeof(prefix) - 1;
+
+    if (len <= prefix_len || memcmp(line, prefix, prefix_len) != 0)
+        return false;
+
+    const char *p = line + prefix_len;
+    const size_t p_len = len - prefix_len;
+    if (p[0] != '/' || p_len >= path_size)
+        return false;
+
+    for (size_t i = 0; i < p_len; i++) {
+        /* Printable ASCII without spaces: no quoting needed anywhere */
+        if (p[i] <= ' ' || p[i] > '~')
+            return false;
+    }
+
+    memcpy(path, p, p_len);
+    path[p_len] = '\0';
+    return true;
+}
