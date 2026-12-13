@@ -1030,6 +1030,14 @@ update_activity_visibility(const struct tab_bar *tb, struct tab *tab,
         &tab->activity, tb->split_mode || tab == tb->active, now);
 }
 
+/* The tab is on screen in its window: its current tab, or a split pane */
+static bool
+tab_shown(const struct wl_window *win, const struct tab *tab)
+{
+    const struct tab_bar *tb = &win->tab_bar;
+    return tb->split_mode || tab == tb->active;
+}
+
 /* The agent status report counts a tab as seen only while it is shown in
  * the focused window: the active tab of a window in the background still
  * reports */
@@ -1037,10 +1045,8 @@ static void
 update_desk_visibility(const struct wl_window *win, struct tab *tab,
                        int64_t now)
 {
-    const struct tab_bar *tb = &win->tab_bar;
     tab_activity_set_visible(
-        &tab->desk,
-        win->is_activated && (tb->split_mode || tab == tb->active), now);
+        &tab->desk, win->is_activated && tab_shown(win, tab), now);
 }
 
 static int64_t
@@ -1278,6 +1284,7 @@ tab_agent_report(struct terminal *term, int64_t now,
             : now - tab_activity_done_age(&tab->desk, now, quiet_ms),
         .title = tab->title,
         .window = win->tag,
+        .shown = tab_shown(win, tab),
     };
     return true;
 }
@@ -1307,6 +1314,32 @@ tab_run(struct wayland *wayl, const char *path)
 
     char *argv[] = {(char *)path, NULL};
     return tab_spawn(target, 1, argv);
+}
+
+bool
+tab_agent_seen(struct wayland *wayl, uint32_t id)
+{
+    const int64_t now = now_ms();
+    tll_foreach(wayl->terms, it) {
+        struct terminal *term = it->item;
+        struct wl_window *win = term->window;
+        struct tab *tab = find_tab(win, term);
+        if (tab == NULL || tab->agent_id != id || !tab_shown(win, tab))
+            continue;
+
+        const uint32_t quiet_ms = term->conf->tab_bar.activity_pulse_quiet_ms;
+        const enum tab_activity_state state =
+            tab_activity_state(&tab->desk, now, quiet_ms);
+        if (state != TAB_ACTIVITY_FINISHED && state != TAB_ACTIVITY_DONE)
+            return false;
+
+        /* Shown for an instant, as a focus would: the run counts as seen,
+         * and anything after it is new */
+        tab_activity_set_visible(&tab->desk, true, now);
+        update_desk_visibility(win, tab, now);
+        return true;
+    }
+    return false;
 }
 
 bool

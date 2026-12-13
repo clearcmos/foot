@@ -221,6 +221,11 @@ run_command(struct agent_status *as, const char *line, size_t len)
     if (agent_report_parse_focus(line, len, &id)) {
         if (!tab_agent_focus(as->wayl, id))
             LOG_DBG("focus %u: no such agent tab", id);
+    } else if (agent_report_parse_seen(line, len, &id)) {
+        if (tab_agent_seen(as->wayl, id))
+            agent_status_changed(as);
+        else
+            LOG_DBG("seen %u: no such finished tab on screen", id);
     } else if (agent_report_parse_run(line, len, path, sizeof(path))) {
         if (!tab_run(as->wayl, path))
             LOG_WARN("run %s: no window to open a tab in", path);

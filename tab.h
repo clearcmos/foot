@@ -219,6 +219,13 @@ bool tab_agent_report(struct terminal *term, int64_t now,
  * when no tab has it. Raising the window is the compositor's business. */
 bool tab_agent_focus(struct wayland *wayl, uint32_t id);
 
+/* Marks a finished run in the tab with this agent report id as seen,
+ * without focusing its window, so it leaves the report. Only a tab
+ * shown in its window counts: an agent tab behind another one was not
+ * looked at. Returns false when no such tab is shown with a finished
+ * run. */
+bool tab_agent_seen(struct wayland *wayl, uint32_t id);
+
 /* Opens a new tab running the executable at path, in the focused window
  * (else the first), and shows it. Raising the window is the compositor's
  * job. Returns false when there is no window or the tab cannot start. */

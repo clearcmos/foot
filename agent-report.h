@@ -25,12 +25,15 @@ struct agent_report_entry {
     int64_t since;          /* epoch ms: the run's start, or its finish */
     const char *title;      /* tab title, may be NULL */
     const char *window;     /* the window's xdg toplevel tag, may be NULL */
+    bool shown;             /* the window's current tab (or a split pane),
+                             * whether or not the window has focus */
 };
 
 /*
  * The report for foot process pid, as a NUL-terminated JSON object:
  * {"pid":N,"agents":[{"id":N,"agent":"...","color":"#rrggbb",
- * "state":"working"|"done","since":N,"title":"...","window":"..."}]}
+ * "state":"working"|"done","since":N,"title":"...","window":"...",
+ * "shown":true|false}]}
  * Strings are escaped; NULL strings are written as "". Returns a
  * malloc'd string, or NULL when out of memory.
  */
@@ -43,6 +46,13 @@ char *agent_report_json(long pid, const struct agent_report_entry *entries,
  * for a well-formed focus command.
  */
 bool agent_report_parse_focus(const char *line, size_t len, uint32_t *id);
+
+/*
+ * "seen <id>" says the user has looked at that tab without focusing its
+ * window (a gaze tracker, say), so a finished run there stops being
+ * reported. Returns true and stores the id for a well-formed command.
+ */
+bool agent_report_parse_seen(const char *line, size_t len, uint32_t *id);
 
 /*
  * "run <path>" asks foot to open a new tab running the executable at

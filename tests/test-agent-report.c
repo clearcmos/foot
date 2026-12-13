@@ -40,7 +40,7 @@ test_entries(void)
     const struct agent_report_entry entries[] = {
         {.id = 3, .agent = "claude", .color = 0xd97757,
          .state = AGENT_REPORT_WORKING, .since = 1764850000123,
-         .title = "Fix the bar", .window = "foot-1234-1"},
+         .title = "Fix the bar", .window = "foot-1234-1", .shown = true},
         {.id = 12, .agent = "codex", .color = 0x10a37f,
          .state = AGENT_REPORT_DONE, .since = 1764850001000,
          .title = NULL, .window = NULL},
@@ -49,10 +49,10 @@ test_entries(void)
         "{\"pid\":1234,\"agents\":["
         "{\"id\":3,\"agent\":\"claude\",\"color\":\"#d97757\","
         "\"state\":\"working\",\"since\":1764850000123,"
-        "\"title\":\"Fix the bar\",\"window\":\"foot-1234-1\"},"
+        "\"title\":\"Fix the bar\",\"window\":\"foot-1234-1\",\"shown\":true},"
         "{\"id\":12,\"agent\":\"codex\",\"color\":\"#10a37f\","
         "\"state\":\"done\",\"since\":1764850001000,"
-        "\"title\":\"\",\"window\":\"\"}"
+        "\"title\":\"\",\"window\":\"\",\"shown\":false}"
         "]}\n"));
     return true;
 }
@@ -72,7 +72,7 @@ test_escaping(void)
         "{\"id\":1,\"agent\":\"agy\",\"color\":\"#1a73e8\","
         "\"state\":\"done\",\"since\":5,"
         "\"title\":\"a \\\"quoted\\\" \\\\ path\\u0009with\\u001b[0m "
-        "\\u007f é\",\"window\":\"w\"}"
+        "\\u007f é\",\"window\":\"w\",\"shown\":false}"
         "]}\n"));
     return true;
 }
@@ -90,7 +90,7 @@ test_long_title(void)
     char *json = agent_report_json(1, &entry, 1);
     CHECK(json != NULL);
     CHECK(strstr(json, title) != NULL);
-    CHECK(strcmp(json + strlen(json) - 4, "}]}\n") == 0);
+    CHECK(strcmp(json + strlen(json) - 18, ",\"shown\":false}]}\n") == 0);
     free(json);
     return true;
 }
@@ -169,10 +169,44 @@ test_parse_run(void)
     return true;
 }
 
+static bool
+seen_is(const char *line, uint32_t expected)
+{
+    uint32_t id = 0;
+    return agent_report_parse_seen(line, strlen(line), &id) &&
+        id == expected;
+}
+
+static bool
+seen_rejected(const char *line)
+{
+    uint32_t id = 77;
+    return !agent_report_parse_seen(line, strlen(line), &id) && id == 77;
+}
+
+static bool
+test_parse_seen(void)
+{
+    CHECK(seen_is("seen 0", 0));
+    CHECK(seen_is("seen 42", 42));
+    CHECK(seen_is("seen 4294967295", UINT32_MAX));
+
+    CHECK(seen_rejected(""));
+    CHECK(seen_rejected("seen"));
+    CHECK(seen_rejected("seen "));
+    CHECK(seen_rejected("seen x"));
+    CHECK(seen_rejected("seen 4294967296"));
+    CHECK(seen_rejected("seen 1 "));
+    CHECK(seen_rejected("focus 1"));
+    CHECK(rejected("seen 1"));
+    return true;
+}
+
 int
 main(void)
 {
     return test_empty() && test_entries() && test_escaping() &&
-        test_long_title() && test_parse_focus() && test_parse_run()
+        test_long_title() && test_parse_focus() && test_parse_run() &&
+        test_parse_seen()
         ? 0 : 1;
 }

@@ -188,7 +188,7 @@ one timerfd, the report file `$XDG_RUNTIME_DIR/foot-agents/<pid>.json`
 `struct wayland` (`wayl->agent_status`, NULL without `XDG_RUNTIME_DIR`).
 `agent-report.c/h` is pure and unit-tested (`tests/test-agent-report.c`):
 the JSON writer, with control characters in titles escaped, and the
-`focus <id>` and `run <path>` parsers.
+`focus <id>`, `seen <id>` and `run <path>` parsers.
 
 - Each tab carries a second `struct tab_activity_run`, `tab.desk`, fed from
   `tab_on_output()` next to the tab bar's `tab.activity`. The difference is
@@ -218,6 +218,15 @@ the JSON writer, with control characters in titles escaped, and the
   holds itself, so it never reads EOF. `focus <id>` calls
   `tab_agent_focus()`, which switches tabs; raising the window is the
   compositor's job, which the widget does with a KWin script.
+- Each entry carries `shown`: the tab is its window's current tab (or a
+  split pane), focused or not (`tab_shown()`, which
+  `update_desk_visibility()` uses too). A reader that knows the window is
+  on screen and was looked at (the user's system repo uses a webcam gaze
+  tracker) can then tell the agent tab was in view.
+- `seen <id>` calls `tab_agent_seen()`: for a shown tab whose run has
+  finished, it sets `desk` visible and back at once, as a focus would, so
+  the finished run leaves the report and later output starts a new one. A
+  tab that is not shown, or not finished, is left alone.
 - `run <path>` calls `tab_run()`: a new tab in the focused window (else the
   first), in the shown tab's shell cwd, running the executable at `path` as
   its only argv (`tab_spawn()`, which `tab_new()` shares). The path must be

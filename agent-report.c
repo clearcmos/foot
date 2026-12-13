@@ -98,7 +98,7 @@ agent_report_json(long pid, const struct agent_report_entry *entries,
         buf_json_string(&b, e->title);
         buf_append(&b, ",\"window\":", 10);
         buf_json_string(&b, e->window);
-        buf_append(&b, "}", 1);
+        buf_printf(&b, ",\"shown\":%s}", e->shown ? "true" : "false");
     }
     buf_append(&b, "]}\n", 3);
 
@@ -109,11 +109,12 @@ agent_report_json(long pid, const struct agent_report_entry *entries,
     return b.data;
 }
 
-bool
-agent_report_parse_focus(const char *line, size_t len, uint32_t *id)
+/* "<prefix><id>", the id in decimal */
+static bool
+parse_id_command(const char *prefix, const char *line, size_t len,
+                 uint32_t *id)
 {
-    static const char prefix[] = "focus ";
-    const size_t prefix_len = sizeof(prefix) - 1;
+    const size_t prefix_len = strlen(prefix);
 
     if (len <= prefix_len || memcmp(line, prefix, prefix_len) != 0)
         return false;
@@ -129,6 +130,18 @@ agent_report_parse_focus(const char *line, size_t len, uint32_t *id)
 
     *id = (uint32_t)value;
     return true;
+}
+
+bool
+agent_report_parse_focus(const char *line, size_t len, uint32_t *id)
+{
+    return parse_id_command("focus ", line, len, id);
+}
+
+bool
+agent_report_parse_seen(const char *line, size_t len, uint32_t *id)
+{
+    return parse_id_command("seen ", line, len, id);
 }
 
 bool
