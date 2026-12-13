@@ -1273,7 +1273,12 @@ tab_agent_report(struct terminal *term, int64_t now,
     if (state == TAB_ACTIVITY_NONE)
         return false;
 
-    const bool working = state == TAB_ACTIVITY_WORKING;
+    /* A quiet spell is not the end of a turn while the agent still spins
+     * its title: Claude Code goes quiet mid-answer (thinking, a tool) for
+     * longer than activity-pulse-quiet-ms */
+    const bool spinning = tab->title_from_agent &&
+        tab_title_busy(term->window_title);
+    const bool working = state == TAB_ACTIVITY_WORKING || spinning;
     *entry = (struct agent_report_entry){
         .id = tab->agent_id,
         .agent = tab->agent,

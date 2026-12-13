@@ -58,9 +58,25 @@ test_no_topic(void)
     return true;
 }
 
+static bool
+test_busy(void)
+{
+    CHECK(tab_title_busy("◐ Claude Code"));
+    CHECK(tab_title_busy("◑ Fix the bar"));
+    CHECK(tab_title_busy("  ⠋ Building"));
+    CHECK(tab_title_busy("◴"));
+
+    CHECK(!tab_title_busy("✳ Fix the bar"));
+    CHECK(!tab_title_busy("Claude Code"));
+    CHECK(!tab_title_busy("⠀ blank braille"));
+    CHECK(!tab_title_busy(""));
+    CHECK(!tab_title_busy(NULL));
+    return true;
+}
+
 int
 main(void)
 {
-    return test_status_glyphs_stripped() && test_titles_kept() &&
+    return test_busy() && test_status_glyphs_stripped() && test_titles_kept() &&
         test_no_topic() ? 0 : 1;
 }

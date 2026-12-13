@@ -96,3 +96,22 @@ tab_title_topic(const char *title)
             return (const char *)word;
     }
 }
+
+bool
+tab_title_busy(const char *title)
+{
+    if (title == NULL)
+        return false;
+
+    const unsigned char *p = (const unsigned char *)title;
+    while (is_blank(*p))
+        p++;
+    if (*p == '\0')
+        return false;
+
+    size_t len;
+    const uint32_t cp = decode_utf8(p, &len);
+    return (cp >= 0x25d0 && cp <= 0x25d3) ||
+           (cp >= 0x25f4 && cp <= 0x25f7) ||
+           (cp >= 0x2801 && cp <= 0x28ff);
+}

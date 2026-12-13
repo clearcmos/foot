@@ -223,6 +223,14 @@ the JSON writer, with control characters in titles escaped, and the
   `update_desk_visibility()` uses too). A reader that knows the window is
   on screen and was looked at (the user's system repo uses a webcam gaze
   tracker) can then tell the agent tab was in view.
+- A quiet spell alone does not end a turn while the agent spins its
+  title: when the title was set by the agent (`title_from_agent`) and
+  starts with a spinner frame (`tab_title_busy()` in `tab-title.c`: quarter
+  circles or braille), the entry reports `working` even after
+  `activity-pulse-quiet-ms` of silence. Claude Code spins `◐`/`◑` for a
+  whole turn, pauses in output included, and shows `✳` once it ends
+  (captured 2026-12-13 over a 26 s answer); without this, a pause to think
+  or to run a tool reported the session done mid-answer.
 - `seen <id>` calls `tab_agent_seen()`: for a shown tab whose run has
   finished, it sets `desk` visible and back at once, as a focus would, so
   the finished run leaves the report and later output starts a new one. A
