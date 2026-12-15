@@ -223,6 +223,12 @@ the JSON writer, with control characters in titles escaped, and the
   `update_desk_visibility()` uses too). A reader that knows the window is
   on screen and was looked at (the user's system repo uses a webcam gaze
   tracker) can then tell the agent tab was in view.
+- The pointer over a window's terminal area counts as a look:
+  `tab_pointer_over()` (called from `wl_pointer_enter` and
+  `wl_pointer_motion` on the grid surface) marks the tab shown there, or
+  the hovered pane in split mode, seen through `tab_agent_seen()` when it
+  is finished, with no focus change. A pointer that is already resting
+  there when the turn ends needs a nudge, since only motion reports it.
 - A quiet spell alone does not end a turn while the agent spins its
   title: when the title was set by the agent (`title_from_agent`) and
   starts with a spinner frame (`tab_title_busy()` in `tab-title.c`: quarter

@@ -1347,6 +1347,20 @@ tab_agent_seen(struct wayland *wayl, uint32_t id)
     return false;
 }
 
+void
+tab_pointer_over(struct wl_window *win)
+{
+    struct tab_bar *tb = &win->tab_bar;
+    struct tab *tab = tb->split_mode
+        ? tab_at_index(win, tb->split_hovered) : tb->active;
+    if (tab == NULL || tab->term == NULL)
+        return;
+
+    struct wayland *wayl = tab->term->wl;
+    if (tab_agent_seen(wayl, tab->agent_id))
+        agent_status_changed(wayl->agent_status);
+}
+
 bool
 tab_agent_focus(struct wayland *wayl, uint32_t id)
 {

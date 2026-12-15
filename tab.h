@@ -226,6 +226,10 @@ bool tab_agent_focus(struct wayland *wayl, uint32_t id);
  * run. */
 bool tab_agent_seen(struct wayland *wayl, uint32_t id);
 
+/* The pointer is over the window's terminal area: a finished agent tab
+ * shown under it counts as seen, as a focus would */
+void tab_pointer_over(struct wl_window *win);
+
 /* Opens a new tab running the executable at path, in the focused window
  * (else the first), and shows it. Raising the window is the compositor's
  * job. Returns false when there is no window or the tab cannot start. */
