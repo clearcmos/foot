@@ -303,13 +303,14 @@ fdm_ptmx(struct fdm *fdm, int fd, int events, void *data)
 
         xassert(term->interactive_resizing.grid == NULL);
 
+        const uint64_t printed = term->printed;
+        vt_from_slave(term, buf, count);
+
         /* The tab title, the activity indicator and the agent status
          * report follow the PTY output. A window with one tab still has
          * its tab, so the report covers it. */
         if (term->window != NULL)
-            tab_on_output(term);
-
-        vt_from_slave(term, buf, count);
+            tab_on_output(term, term->printed != printed);
 
         /* The grid changed under any hovered URL; re-detect on next motion */
         urls_hover_clear(term);

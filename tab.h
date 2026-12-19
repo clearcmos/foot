@@ -195,9 +195,11 @@ int tab_bar_height(const struct terminal *term);
 
 /* Called from the PTY read path when a terminal produces output. Refreshes
  * the tab title and the foreground-process classification (both debounced),
- * records output from a configured process, and arms the tab-bar pulse
- * timer while that tab is hidden. */
-void tab_on_output(struct terminal *term);
+ * records output from a configured process when it printed something, and
+ * arms the tab-bar pulse timer while that tab is hidden. Output that only
+ * moves the cursor or sets attributes is not activity: Codex repaints its
+ * cursor every 5 s while idle in a dot room. */
+void tab_on_output(struct terminal *term, bool printed);
 
 /* The tab's activity indicator: a dim mark while a configured process
  * works in a hidden tab, a short flash once it stops, then a bright mark

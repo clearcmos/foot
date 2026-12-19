@@ -1184,7 +1184,7 @@ fdm_pulse_timer(struct fdm *fdm, int fd, int events, void *data)
 }
 
 void
-tab_on_output(struct terminal *term)
+tab_on_output(struct terminal *term, bool printed)
 {
     struct tab *tab = find_tab(term->window, term);
     if (tab == NULL)
@@ -1202,7 +1202,7 @@ tab_on_output(struct terminal *term)
     if (ms_since(&tab->last_fg_check) >= PROC_CHECK_MS)
         refresh_fg_activity_match(tab);
 
-    if (!tab->fg_activity_match)
+    if (!tab->fg_activity_match || !printed)
         return;
 
     const int64_t now = now_ms();

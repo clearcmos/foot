@@ -197,8 +197,11 @@ tab_activity_state(const struct tab_activity_run *run, int64_t now,
     if (run->visible)
         return TAB_ACTIVITY_NONE;
 
+    /* The output itself must have lasted MIN_RUN, as for a finish: counting
+     * the quiet spell after it made two redraws 300 ms apart a 200 ms
+     * working blip */
     if (in_run(run, now, quiet_ms) &&
-        now - run->run_start >= TAB_ACTIVITY_MIN_RUN_MS)
+        run->last_output - run->run_start >= TAB_ACTIVITY_MIN_RUN_MS)
     {
         return TAB_ACTIVITY_WORKING;
     }

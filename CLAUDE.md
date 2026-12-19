@@ -151,7 +151,13 @@ Key implementation details:
   flashes it sleeps until the next one (`tab_activity_next_change()`), and
   new output re-arms the ticks. A run must last
   `TAB_ACTIVITY_MIN_RUN_MS` (1 s) to count, because Claude Code repaints
-  on focus-out and that burst must not mark the tab. The
+  on focus-out and that burst must not mark the tab. The output itself
+  must span that second, for working as for a finish; the quiet spell
+  after it does not count. Only output that prints counts:
+  `term->printed` (bumped in `action_print()` and `action_utf8_print()`)
+  is compared around `vt_from_slave()` in `fdm_ptmx()`, which then calls
+  `tab_on_output(term, printed)`, so cursor moves and attribute changes
+  alone never start or extend a run. The
   working/finished/done state machine and the flash curve
   (`tab_activity_flash_level()`) are pure and unit-tested in
   `tab-activity.c` (`struct tab_activity_run`, `tests/test-tab-activity.c`),
@@ -326,6 +332,17 @@ The build enables `-Werror` - warnings are treated as errors. Uses `-fstrict-ali
 ## Decision log
 
 Dated reasons for choices that are not obvious from the code.
+
+- 2026-12-18: A tab is active only while its process prints. Codex idle
+  in a dot room (`tui_dots`) repaints only its cursor every 5 s and redraws
+  its footer when the dot's state changes. Traced on the live session, two
+  cursor repaints 500 ms apart reported working for 200 ms, because
+  working counted the quiet spell after the output toward the 1 s minimum,
+  and a footer change bridged by cursor repaints made a 1.1 s run that
+  marked the tab finished. The user's Litra, which follows the report,
+  blinked off and on with no new message. Codex sends no notification,
+  bell or title for a dot message, so output stays the only signal: a
+  reply after the typing indicator's animation still marks the tab.
 
 - 2026-12-04: Agent state reaches the desktop through a file foot writes,
   not through hooks in each agent. foot already knows which agent runs in
