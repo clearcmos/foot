@@ -93,6 +93,17 @@ test_activity_state(void)
     assert(tab_activity_state(&left, 21950, QUIET) == TAB_ACTIVITY_WORKING);
     assert(tab_activity_state(&left, 22600, QUIET) == TAB_ACTIVITY_FINISHED);
     assert(tab_activity_done_age(&left, 22600, QUIET) == 0);
+
+    /* Two one-off redraws 508 ms apart are not a run, even once the quiet
+     * spell after the second reaches past a second from the first: a
+     * Codex tab idle in a dot room did this, and every desk listener saw
+     * working for 200 ms and then the old finish again (2026-12-18) */
+    output_run(&left, 40000, 40100);
+    output_run(&left, 40508, 40608);
+    for (int64_t t = 40508; t < 41208 + 100; t += 10) {
+        assert(tab_activity_state(&left, t, QUIET) == TAB_ACTIVITY_DONE);
+        assert(tab_activity_done_age(&left, t, QUIET) == t - 22600);
+    }
 }
 
 static double

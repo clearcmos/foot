@@ -65,12 +65,23 @@ clang-format would turn every upstream merge into conflicts.
 
 Only the fork's pure logic has unit tests (`tests/test-tab-*.c`,
 `tests/test-window-state.c`, `tests/test-help-layout.c`,
-`tests/test-file-link.c`). `tab.c` and the window-state I/O in
+`tests/test-file-link.c`, `tests/test-agent-report.c`). `tab.c`,
+`agent-status.c` and the window-state I/O in
 `terminal.c` have no test files of their own because they need a live
 compositor: move pure decisions out into small helpers (`tab-close.c`,
-`tab-pin.c`, `tab-activity.c`, `window-state.c`, `help-layout.c`,
-`file-link.c`) and test them there, and exercise the rest with the
-nested-compositor smoke run above. Upstream modules keep upstream's coverage.
+`tab-pin.c`, `tab-activity.c`, `tab-title.c`, `window-state.c`,
+`help-layout.c`, `file-link.c`, `agent-report.c`) and test them there, and exercise the rest
+with the nested-compositor smoke run above. Upstream modules keep upstream's
+coverage.
+
+To see the tab bar in a smoke run, open two tabs (`foot --server`, then
+`footclient <cmd>` and `footclient --tab <cmd>`; one tab hides the bar) and
+screenshot with `spectacle -b -n -f -o <file>` inside the private session.
+Start that session as `env XDG_RUNTIME_DIR=<short private dir>
+dbus-run-session`: spectacle activates portals, and a private document
+portal on the live `/run/user/1000` makes the desktop's own one exit. Keep
+the directory path short, or the Wayland socket path passes the 108-byte
+limit. Spectacle's portals outlive the private bus; kill them afterwards.
 
 ## Distribution and changelog
 
@@ -107,12 +118,15 @@ changelog is git history plus the fork summary at the top of `README.md`.
 terminal from its shared window on shutdown, and per-tab title tracking.
 `tab-close.c/h` contains the unit-tested focus-selection helper.
 `tab-pin.c/h` contains the unit-tested pinned-tab ordering and width helpers.
+`tab-title.c/h` contains the unit-tested helper that strips status glyphs from
+an agent's window title.
 
 Key implementation details:
 - Tab bar renders as a Wayland subsurface positioned at (0,0), drawn in `render_tab_bar()` in `render.c`. The main surface already sits below any CSD title bar, so no title offset is applied.
 - `tab_bar_height()` returns physical pixels (`roundf(20 * scale)`). This value must be included in `set_size_from_grid()` and subtracted from available height in `render_resize()` margin calculations.
 - The bar's font is the regular font at its configured size (zoom-independent), loaded by `term_load_font_at_config_size()` and reloaded lazily by `window_ui_font()` in `render.c` when the DPI or scale changes. The help card shares it.
 - Tab titles show the shell's current working directory, read from `/proc/<pid>/cwd` via `term_shell_cwd()`. `$HOME` is collapsed to `~`. Titles are refreshed from `tab_on_output()` on PTY output (debounced to 250 ms, a cwd change always comes with a new prompt), on OSC 7, and on window title changes. Nothing polls `/proc` from the render path.
+- A tab whose foreground process is on `activity-pulse-processes` shows the window title that process set instead. Claude Code sends its conversation topic by default; Codex sends its thread name when its `[tui] terminal_title` setting includes `thread-title`; agy sets no title of its own, so its tabs show the cwd unless something else sends one to its terminal. `term_set_window_title()` calls `tab_on_window_title()`, which records the foreground pgid at that moment (`tab.title_pgid`) and whether it matched the list (`tab.title_from_agent`), reading `/proc` only when the pgid changes because spinners retitle many times a second. `title_from_agent()` in `tab.c` uses the title only while that same pgid holds the foreground, so a title left behind by an earlier program never shows; otherwise the cwd is used. Leading words made only of symbols (spinner and idle glyphs) are dropped by `tab_title_topic()`, pure and unit-tested in `tab-title.c` (`tests/test-tab-title.c`), so spinner frames do not change the label or redraw the bar. This works whether or not `activity-pulse` is enabled.
 - Unpinned tab widths are equal, dividing the bar width left after pinned tabs evenly (`tab_pin_widths()` in `tab-pin.c`). Remainder pixels go to the leftmost unpinned tabs. Cumulative x positions stored in `tab_bar.tab_x_ends` for mouse hit-testing in `input.c`.
 - Each tab is enclosed in a 1px border (all four sides) drawn with foreground color at `0x4000` alpha.
 - New tabs inherit the parent's `font_sizes` array so zoom level carries over.
@@ -137,7 +151,13 @@ Key implementation details:
   flashes it sleeps until the next one (`tab_activity_next_change()`), and
   new output re-arms the ticks. A run must last
   `TAB_ACTIVITY_MIN_RUN_MS` (1 s) to count, because Claude Code repaints
-  on focus-out and that burst must not mark the tab. The
+  on focus-out and that burst must not mark the tab. The output itself
+  must span that second, for working as for a finish; the quiet spell
+  after it does not count. Only output that prints counts:
+  `term->printed` (bumped in `action_print()` and `action_utf8_print()`)
+  is compared around `vt_from_slave()` in `fdm_ptmx()`, which then calls
+  `tab_on_output(term, printed)`, so cursor moves and attribute changes
+  alone never start or extend a run. The
   working/finished/done state machine and the flash curve
   (`tab_activity_flash_level()`) are pure and unit-tested in
   `tab-activity.c` (`struct tab_activity_run`, `tests/test-tab-activity.c`),
@@ -163,6 +183,85 @@ Ctrl+A select-all behavior: when the foreground process name is listed in `[main
 `footclient --tab` (alias `-b`): adds a new tab to an existing foot window rather than opening a new window. Carries the same payload as a normal spawn (cwd, argv, envp, overrides) plus a new `as_tab:1` bit on `struct client_data` in `client-protocol.h` (consumed one of the 5 reserved bits, struct size unchanged). Server-side handling lives in `fdm_client()` in `server.c`: when `as_tab` is set, it picks a target window (focused terminal's `wl_window` first, else `tll_front(wayl->terms)->window`, else NULL which falls back to a normal new-window spawn), passes it to `term_init()`, then calls `tab_attach()`. `tab_attach()` is the post-`term_init` half of the original `tab_new()` exposed in `tab.h`; the Ctrl+T path now goes through `term_init() + tab_attach()` as well.
 
 Right-click context menu on tab bar: right-clicking a tab opens a small menu with a single `Close Tab` item. State (`ctx_menu_*`) lives on `tab_bar`. Rendered via `OVERLAY_TAB_MENU` in `render_overlay()` at the click anchor (clamped to window bounds). While the menu is open, `wl_pointer_button` and `wl_pointer_motion` short-circuit through `tab_ctx_menu_handle_click()` and `tab_ctx_menu_update_hover()` regardless of which surface the pointer is over (overlay subsurface has empty input region, so events land on the underlying grid/tab-bar surface). Any keypress dismisses (handled in `key_press_release()` before the help-overlay check). `tab_close_at_index()` implements the action; `tab_close_active()` is now a thin wrapper around the shared `tab_close_internal()` so non-active-tab closes work too.
+
+## Agent status report (custom feature)
+
+foot publishes its agent tabs for desktop widgets (the Agent Status panel
+widget in the user's system repo reads it). `agent-status.c/h` owns the I/O:
+one timerfd, the report file `$XDG_RUNTIME_DIR/foot-agents/<pid>.json`
+(written to a dot-prefixed temp file and renamed, so watchers see one
+`IN_MOVED_TO`), and the control FIFO `<pid>.ctl`. The state lives on
+`struct wayland` (`wayl->agent_status`, NULL without `XDG_RUNTIME_DIR`).
+`agent-report.c/h` is pure and unit-tested (`tests/test-agent-report.c`):
+the JSON writer, with control characters in titles escaped, and the
+`focus <id>`, `seen <id>` and `run <path>` parsers.
+
+- Each tab carries a second `struct tab_activity_run`, `tab.desk`, fed from
+  `tab_on_output()` next to the tab bar's `tab.activity`. The difference is
+  visibility: the bar treats the active tab as visible, while `desk` counts
+  a tab as seen only when its window is activated too
+  (`update_desk_visibility()`, using `wl_window.is_activated`, set from the
+  acked configure in `xdg_surface_configure()`). A finish in the active tab
+  of a window in the background is therefore reported until that window is
+  focused.
+- `tab_on_output()` now runs for windows with one tab as well (the call in
+  `fdm_ptmx()` used to require two), so a lone agent window reports. Its
+  title refresh then runs too; the bar ignores `dirty` with one tab.
+- `agent_status_changed()` arms the timer for 50 ms unless it is armed, so
+  calling it on every agent output is a flag check. Callers: agent output in
+  an unseen tab, `do_tab_switch()`, a change of `is_activated`, and
+  `term_destroy()`. The check (`check()`) asks `tab_agent_report()` for
+  each terminal, writes the JSON only when it differs from the last one
+  written (wall clock offsets are re-taken only when they drift by more
+  than a second, so unchanged state writes nothing), and re-arms every
+  250 ms while any unseen tab is mid-run, since working (after 1 s) and
+  done (after `activity-pulse-quiet-ms`) follow from time passing.
+- Each tab gets `tab.agent_id` from a process-wide counter in `push_tab()`;
+  `tab.agent` keeps the process name from the last classification, so an
+  entry keeps its name after the agent exits.
+- The FIFO is created at startup, so a window that never ran an agent still
+  takes commands. It is opened read end non-blocking plus a write end foot
+  holds itself, so it never reads EOF. `focus <id>` calls
+  `tab_agent_focus()`, which switches tabs; raising the window is the
+  compositor's job, which the widget does with a KWin script.
+- Each entry carries `shown`: the tab is its window's current tab (or a
+  split pane), focused or not (`tab_shown()`, which
+  `update_desk_visibility()` uses too). A reader that knows the window is
+  on screen and was looked at (the user's system repo uses a webcam gaze
+  tracker) can then tell the agent tab was in view.
+- The pointer over a window's terminal area counts as a look:
+  `tab_pointer_over()` (called from `wl_pointer_enter` and
+  `wl_pointer_motion` on the grid surface) marks the tab shown there, or
+  the hovered pane in split mode, seen through `tab_agent_seen()` when it
+  is finished, with no focus change. A pointer that is already resting
+  there when the turn ends needs a nudge, since only motion reports it.
+- A quiet spell alone does not end a turn while the agent spins its
+  title: when the title was set by the agent (`title_from_agent`) and
+  starts with a spinner frame (`tab_title_busy()` in `tab-title.c`: quarter
+  circles or braille), the entry reports `working` even after
+  `activity-pulse-quiet-ms` of silence. Claude Code spins `◐`/`◑` for a
+  whole turn, pauses in output included, and shows `✳` once it ends
+  (captured 2026-12-13 over a 26 s answer); without this, a pause to think
+  or to run a tool reported the session done mid-answer.
+- `seen <id>` calls `tab_agent_seen()`: for a shown tab whose run has
+  finished, it sets `desk` visible and back at once, as a focus would, so
+  the finished run leaves the report and later output starts a new one. A
+  tab that is not shown, or not finished, is left alone.
+- `run <path>` calls `tab_run()`: a new tab in the focused window (else the
+  first), in the shown tab's shell cwd, running the executable at `path` as
+  its only argv (`tab_spawn()`, which `tab_new()` shares). The path must be
+  absolute, printable ASCII with no spaces, and fit the 128-byte command
+  buffer; anything else is logged and ignored. The caller writes a script
+  and passes its path, so no quoting crosses the FIFO. The user's system
+  repo uses it for a notification's Ask Claude button (`bin/ask-claude`).
+- With no `toplevel-tag` configured, `wayl_win_init()` tags each window
+  `foot-<pid>-<n>` so the report's `window` field names a window KWin
+  scripts can find (`Window.tag`).
+- The report file is not created before the first report. `agent_status_destroy()`
+  removes both files from `wayl_destroy()`. A foot server killed with
+  SIGTERM while a window has two tabs crashes in `wayl_win_destroy()`
+  before that (upstream fork bug, present before this feature), leaving the
+  files behind; readers must ignore reports whose pid is not a live foot.
 
 ## Split pane mode (custom feature, WIP)
 
@@ -233,6 +332,35 @@ The build enables `-Werror` - warnings are treated as errors. Uses `-fstrict-ali
 ## Decision log
 
 Dated reasons for choices that are not obvious from the code.
+
+- 2026-12-18: A tab is active only while its process prints. Codex idle
+  in a dot room (`tui_dots`) repaints only its cursor every 5 s and redraws
+  its footer when the dot's state changes. Traced on the live session, two
+  cursor repaints 500 ms apart reported working for 200 ms, because
+  working counted the quiet spell after the output toward the 1 s minimum,
+  and a footer change bridged by cursor repaints made a 1.1 s run that
+  marked the tab finished. The user's Litra, which follows the report,
+  blinked off and on with no new message. Codex sends no notification,
+  bell or title for a dot message, so output stays the only signal: a
+  reply after the typing indicator's animation still marks the tab.
+
+- 2026-12-04: Agent state reaches the desktop through a file foot writes,
+  not through hooks in each agent. foot already knows which agent runs in
+  each tab, its color, and when it finished, and it alone knows when the
+  user has looked at a tab, which is what clears the mark. Hooks would need
+  three integrations and could only clear on the next prompt. A file plus
+  inotify needs no D-Bus dependency in foot and lets a QML widget long-poll
+  with one helper process per change. Seen means shown in the focused
+  window, not just the active tab, because the widget matters most while
+  the user is in another application.
+
+- 2026-11-28: An agent tab is named from the window title the agent sets,
+  not from a local model summarizing the conversation. Claude Code already
+  sends its conversation topic as the title, so naming costs no resources
+  and the topic comes from a model that saw the whole conversation. The
+  title counts only while the process group that set it holds the
+  foreground, so a stale title from an earlier program cannot name the tab.
+  The gate reuses `activity-pulse-processes` instead of a new setting.
 
 - 2026-10-22: What the finished mark does is configurable
   (`activity-pulse-finish`), defaulting to `repeat`: a flash at the finish,

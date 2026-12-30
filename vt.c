@@ -294,6 +294,7 @@ static void
 action_print(struct terminal *term, uint8_t c)
 {
     term_reset_grapheme_state(term);
+    term->printed++;
     term->ascii_printer(term, c);
 }
 
@@ -649,6 +650,7 @@ action_put(struct terminal *term, uint8_t c)
 static void
 action_utf8_print(struct terminal *term, char32_t wc)
 {
+    term->printed++;
     term_process_and_print_non_ascii(term, wc);
 }
 

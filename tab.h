@@ -8,7 +8,9 @@
 
 #include "tab-activity.h"
 
+struct agent_report_entry;
 struct terminal;
+struct wayland;
 struct wl_window;
 struct wl_callback;
 struct wl_surface;
@@ -32,6 +34,18 @@ struct tab {
     bool fg_activity_match;
     uint32_t fg_activity_color;         /* indicator color when matched */
     struct tab_activity_run activity;   /* working/done state while hidden */
+
+    /* The agent status report (agent-status.c): the tab's id there, the
+     * process it last matched, and its working/done state while not
+     * shown in the focused window */
+    uint32_t agent_id;
+    char agent[32];
+    struct tab_activity_run desk;
+
+    /* Who set the terminal title: the foreground process group at the
+     * time, and whether that process is on activity-pulse-processes */
+    pid_t title_pgid;
+    bool title_from_agent;
 };
 
 typedef tll(struct tab) tab_list_t;
@@ -137,8 +151,13 @@ bool tab_toggle_pin(struct wl_window *win);
 /* Switch to a specific tab by index (0-based). */
 void tab_switch_to(struct wl_window *win, int index);
 
-/* Re-read the terminal's tab title from the shell's cwd. */
+/* Re-read the terminal's tab title: the topic in the title an agent set
+ * while it still holds the foreground, otherwise the shell's cwd. */
 void tab_refresh_title(struct terminal *term);
+
+/* The terminal's title changed: record which process set it, then
+ * refresh the tab title. */
+void tab_on_window_title(struct terminal *term);
 
 /* Get the tab index for a given terminal. Returns -1 if not found. */
 int tab_index_of(const struct wl_window *win, const struct terminal *term);
@@ -176,9 +195,11 @@ int tab_bar_height(const struct terminal *term);
 
 /* Called from the PTY read path when a terminal produces output. Refreshes
  * the tab title and the foreground-process classification (both debounced),
- * records output from a configured process, and arms the tab-bar pulse
- * timer while that tab is hidden. */
-void tab_on_output(struct terminal *term);
+ * records output from a configured process when it printed something, and
+ * arms the tab-bar pulse timer while that tab is hidden. Output that only
+ * moves the cursor or sets attributes is not activity: Codex repaints its
+ * cursor every 5 s while idle in a dot room. */
+void tab_on_output(struct terminal *term, bool printed);
 
 /* The tab's activity indicator: a dim mark while a configured process
  * works in a hidden tab, a short flash once it stops, then a bright mark
@@ -187,3 +208,31 @@ void tab_on_output(struct terminal *term);
 enum tab_activity_state tab_bar_activity_state(struct tab_bar *tb,
                                                struct tab *tab,
                                                double *flash_level);
+
+/* The terminal's line in the agent status report, as of now (monotonic
+ * ms; *entry->since is monotonic too). Returns false when the tab has
+ * nothing to report: no agent ever ran in it, or it is idle or seen.
+ * *changing is set while its state can change without further output (a
+ * run of output in progress while not seen), whether or not it reports. */
+bool tab_agent_report(struct terminal *term, int64_t now,
+                      struct agent_report_entry *entry, bool *changing);
+
+/* Shows the tab with this agent report id in its window. Returns false
+ * when no tab has it. Raising the window is the compositor's business. */
+bool tab_agent_focus(struct wayland *wayl, uint32_t id);
+
+/* Marks a finished run in the tab with this agent report id as seen,
+ * without focusing its window, so it leaves the report. Only a tab
+ * shown in its window counts: an agent tab behind another one was not
+ * looked at. Returns false when no such tab is shown with a finished
+ * run. */
+bool tab_agent_seen(struct wayland *wayl, uint32_t id);
+
+/* The pointer is over the window's terminal area: a finished agent tab
+ * shown under it counts as seen, as a focus would */
+void tab_pointer_over(struct wl_window *win);
+
+/* Opens a new tab running the executable at path, in the focused window
+ * (else the first), and shows it. Raising the window is the compositor's
+ * job. Returns false when there is no window or the tab cannot start. */
+bool tab_run(struct wayland *wayl, const char *path);
