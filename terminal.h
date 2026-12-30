@@ -431,6 +431,11 @@ struct terminal {
     pid_t slave;
     int ptmx;
 
+    /* Characters printed so far, ever increasing. Only output that prints
+     * counts as tab activity (tab_on_output()): a TUI that only moves its
+     * cursor is idle. */
+    uint64_t printed;
+
     struct vt vt;
     struct grid *grid;
     struct grid normal;

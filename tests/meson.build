@@ -1,3 +1,10 @@
+agent_report_test = executable(
+  'test-agent-report',
+  'test-agent-report.c',
+  '../agent-report.c')
+
+test('agent-report', agent_report_test)
+
 config_test = executable(
   'test-config',
   'test-config.c',
@@ -44,6 +51,13 @@ tab_activity_test = executable(
   '../tab-activity.c')
 
 test('tab-activity', tab_activity_test)
+
+tab_title_test = executable(
+  'test-tab-title',
+  'test-tab-title.c',
+  '../tab-title.c')
+
+test('tab-title', tab_title_test)
 
 window_state_test = executable(
   'test-window-state',

@@ -443,7 +443,10 @@ empty string to be set, but it must be quoted: *KEY=""*
 *toplevel-tag*
 	Value to set the *toplevel-tag* property on the Wayland window
 	to. The compositor can use this value for session management,
-	window rules etc. Default: _not set_
+	window rules etc. When not set, and the compositor supports the
+	property, each window gets a tag of its own, _foot-<pid>-<n>_, so
+	the agent status report (see *activity-pulse*) can name the window
+	an agent tab is in. Default: _not set_
 
 *bold-text-in-bright*
 	Semi-boolean. When enabled, bold text is rendered in a brighter
@@ -842,6 +845,17 @@ xdgtoken=95ebdfe56e4f47ddb5bba9d7dc3a2c35
 	a second, so a one-off redraw, such as a TUI repainting when its tab
 	loses focus, does not mark the tab.
 
+	foot also reports these tabs to desktop widgets in
+	_$XDG_RUNTIME_DIR/foot-agents/<pid>.json_, rewritten whenever the
+	report changes: every tab whose process is working, or finished and
+	has not been seen since, with the process name, its color, the tab
+	title, and the window's *toplevel-tag*. For the report a tab counts as
+	seen only while it is shown in the focused window, so the active tab
+	of a window in the background reports too. Writing *focus <id>* and a
+	newline to the FIFO _<pid>.ctl_ beside it switches to that tab; raising
+	the window is up to the compositor. Nothing is written until a tab has
+	something to report, and both files are removed when foot exits.
+
 	Default: _yes_.
 
 *activity-pulse-processes*
@@ -851,6 +865,15 @@ xdgtoken=95ebdfe56e4f47ddb5bba9d7dc3a2c35
 
 	Each name can be followed by *:RRGGBB* to give that process its own
 	indicator color. Names without a color use *activity-pulse-color*.
+
+	The tab of a matching process is also labeled with the terminal title
+	that process sets, minus any leading status glyphs such as a spinner,
+	instead of the working directory. The title is used only while the
+	process that set it stays in the foreground, so an agent's topic shows
+	as the tab name and a title left behind by an earlier program does not.
+	This happens whether or not *activity-pulse* is enabled. Claude Code
+	sends its conversation topic as the title by default; Codex sends its
+	thread name when its *terminal_title* setting includes _thread-title_.
 
 	Set this to the empty string (*""*) to match no processes.
 
