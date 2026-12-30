@@ -13,6 +13,8 @@
 #define LOG_ENABLE_DBG 0
 #include "log.h"
 
+#include "agent-report.h"
+#include "agent-status.h"
 #include "config.h"
 #include "fdm.h"
 #include "macros.h"
@@ -21,6 +23,7 @@
 #include "tab-activity.h"
 #include "tab-close.h"
 #include "tab-pin.h"
+#include "tab-title.h"
 #include "terminal.h"
 #include "util.h"
 #include "vt.h"
@@ -136,6 +139,26 @@ title_from_cwd(struct terminal *term)
     return xstrdup(path);
 }
 
+/*
+ * An agent's own title names what it is working on. Use it only while the
+ * process that set it still holds the foreground, so a title left behind
+ * by an earlier program never shows.
+ */
+static char *
+title_from_agent(const struct tab *tab)
+{
+    const struct terminal *term = tab->term;
+
+    if (!tab->title_from_agent || term->window_title == NULL ||
+        term_foreground_pgid(term) != tab->title_pgid)
+    {
+        return NULL;
+    }
+
+    const char *topic = tab_title_topic(term->window_title);
+    return topic != NULL ? xstrdup(topic) : NULL;
+}
+
 static struct tab *
 find_tab(const struct wl_window *win, const struct terminal *term)
 {
@@ -165,7 +188,10 @@ refresh_title(struct tab *tab)
 {
     clock_gettime(CLOCK_MONOTONIC, &tab->last_title_check);
 
-    char *new_title = title_from_cwd(tab->term);
+    char *new_title = title_from_agent(tab);
+    if (new_title == NULL)
+        new_title = title_from_cwd(tab->term);
+
     if (tab->title != NULL && strcmp(tab->title, new_title) == 0) {
         free(new_title);
         return false;
@@ -179,7 +205,9 @@ refresh_title(struct tab *tab)
 static void
 push_tab(struct tab_bar *tb, struct terminal *term)
 {
-    tll_push_back(tb->tabs, ((struct tab){.term = term}));
+    static uint32_t next_agent_id;
+    tll_push_back(tb->tabs,
+                  ((struct tab){.term = term, .agent_id = ++next_agent_id}));
     refresh_title(&tll_back(tb->tabs));
     tb->tab_count++;
     tb->dirty = true;
@@ -294,6 +322,9 @@ do_tab_switch(struct wl_window *win, struct tab *new_tab)
     if (new_term->window_title != NULL)
         xdg_toplevel_set_title(win->xdg_toplevel, new_term->window_title);
 
+    /* Showing a tab marks its finished agent seen */
+    agent_status_changed(new_term->wl->agent_status);
+
     LOG_DBG("switched to tab %d", tab_index_of(win, new_term));
 }
 
@@ -349,8 +380,8 @@ tab_attach(struct wl_window *win, struct terminal *new_term)
     /*
      * The bar appears with the second tab and takes its height from
      * every tab's grid. Later tabs leave the bar as it is. Titles of
-     * tabs that were alone may be stale: title refresh is only driven
-     * while the bar is shown.
+     * tabs that were alone may be stale: a lone tab refreshes its title
+     * only on output.
      */
     if (tb->tab_count == 2) {
         tll_foreach(tb->tabs, it) {
@@ -366,8 +397,10 @@ tab_attach(struct wl_window *win, struct terminal *new_term)
     LOG_INFO("new tab attached (total: %d)", tb->tab_count);
 }
 
-bool
-tab_new(struct terminal *term)
+/* A new tab in term's window, in term's shell cwd, running argv (the
+ * configured shell when argc is 0) */
+static bool
+tab_spawn(struct terminal *term, int argc, char *const *argv)
 {
     struct wl_window *win = term->window;
 
@@ -379,7 +412,7 @@ tab_new(struct terminal *term)
         term->foot_exe, cwd,
         NULL,  /* token */
         NULL,  /* pty_path */
-        0, NULL, NULL,  /* argc, argv, envp - use defaults from conf */
+        argc, argv, NULL,  /* envp - use defaults */
         term->shutdown.cb, term->shutdown.cb_data,
         win);  /* reuse existing window */
 
@@ -390,6 +423,12 @@ tab_new(struct terminal *term)
 
     tab_attach(win, new_term);
     return true;
+}
+
+bool
+tab_new(struct terminal *term)
+{
+    return tab_spawn(term, 0, NULL);
 }
 
 void
@@ -714,6 +753,27 @@ tab_refresh_title(struct terminal *term)
         term->window->tab_bar.dirty = true;
 }
 
+void
+tab_on_window_title(struct terminal *term)
+{
+    struct tab *tab = find_tab(term->window, term);
+    if (tab == NULL)
+        return;
+
+    /* Spinners retitle many times a second; read /proc only when the
+     * process group changes */
+    const pid_t fg = term_foreground_pgid(term);
+    if (fg != tab->title_pgid) {
+        tab->title_pgid = fg;
+        tab->title_from_agent = fg > 0 &&
+            term_foreground_process_matches(
+                term, term->conf->tab_bar.activity_pulse_processes);
+    }
+
+    if (refresh_title(tab))
+        term->window->tab_bar.dirty = true;
+}
+
 /*
  * Lay the panes out in pre_split_lw x pre_split_lh logical pixels. The
  * last column and row absorb the integer-division remainder so the panes
@@ -970,6 +1030,25 @@ update_activity_visibility(const struct tab_bar *tb, struct tab *tab,
         &tab->activity, tb->split_mode || tab == tb->active, now);
 }
 
+/* The tab is on screen in its window: its current tab, or a split pane */
+static bool
+tab_shown(const struct wl_window *win, const struct tab *tab)
+{
+    const struct tab_bar *tb = &win->tab_bar;
+    return tb->split_mode || tab == tb->active;
+}
+
+/* The agent status report counts a tab as seen only while it is shown in
+ * the focused window: the active tab of a window in the background still
+ * reports */
+static void
+update_desk_visibility(const struct wl_window *win, struct tab *tab,
+                       int64_t now)
+{
+    tab_activity_set_visible(
+        &tab->desk, win->is_activated && tab_shown(win, tab), now);
+}
+
 static int64_t
 ms_since(const struct timespec *t)
 {
@@ -1015,6 +1094,12 @@ refresh_fg_activity_match(struct tab *tab)
         tab_activity_process_color(
             conf->tab_bar.activity_pulse_processes, comm,
             conf->tab_bar.activity_pulse_color, &tab->fg_activity_color);
+    if (tab->fg_activity_match) {
+        /* A process name is at most 15 bytes (TASK_COMM_LEN) */
+        const size_t len = strnlen(comm, sizeof(tab->agent) - 1);
+        memcpy(tab->agent, comm, len);
+        tab->agent[len] = '\0';
+    }
     return tab->fg_activity_match;
 }
 
@@ -1099,7 +1184,7 @@ fdm_pulse_timer(struct fdm *fdm, int fd, int events, void *data)
 }
 
 void
-tab_on_output(struct terminal *term)
+tab_on_output(struct terminal *term, bool printed)
 {
     struct tab *tab = find_tab(term->window, term);
     if (tab == NULL)
@@ -1117,13 +1202,18 @@ tab_on_output(struct terminal *term)
     if (ms_since(&tab->last_fg_check) >= PROC_CHECK_MS)
         refresh_fg_activity_match(tab);
 
-    if (!tab->fg_activity_match)
+    if (!tab->fg_activity_match || !printed)
         return;
 
     const int64_t now = now_ms();
+    const uint32_t quiet_ms = term->conf->tab_bar.activity_pulse_quiet_ms;
     update_activity_visibility(tb, tab, now);
-    tab_activity_record_output(
-        &tab->activity, now, term->conf->tab_bar.activity_pulse_quiet_ms);
+    tab_activity_record_output(&tab->activity, now, quiet_ms);
+
+    update_desk_visibility(term->window, tab, now);
+    tab_activity_record_output(&tab->desk, now, quiet_ms);
+    if (!tab->desk.visible)
+        agent_status_changed(term->wl->agent_status);
 
     if (!tab->activity.visible && !tb->pulse_timer_ticking) {
         tb->dirty = true;
@@ -1155,4 +1245,135 @@ tab_bar_activity_state(struct tab_bar *tb, struct tab *tab,
             conf->tab_bar.activity_pulse_repeat_ms);
     }
     return state;
+}
+
+bool
+tab_agent_report(struct terminal *term, int64_t now,
+                 struct agent_report_entry *entry, bool *changing)
+{
+    *changing = false;
+
+    struct wl_window *win = term->window;
+    struct tab *tab = find_tab(win, term);
+    if (tab == NULL || tab->agent[0] == '\0')
+        return false;
+
+    const struct config *conf = term->conf;
+    const uint32_t quiet_ms = conf->tab_bar.activity_pulse_quiet_ms;
+    update_desk_visibility(win, tab, now);
+
+    /* Steady: the report has no animation, so a finished tab does not
+     * change again until it is shown */
+    *changing = tab_activity_next_change(
+        &tab->desk, now, quiet_ms, TAB_ACTIVITY_FINISH_STEADY,
+        conf->tab_bar.activity_pulse_repeat_ms) == 0;
+
+    const enum tab_activity_state state =
+        tab_activity_state(&tab->desk, now, quiet_ms);
+    if (state == TAB_ACTIVITY_NONE)
+        return false;
+
+    /* A quiet spell is not the end of a turn while the agent still spins
+     * its title: Claude Code goes quiet mid-answer (thinking, a tool) for
+     * longer than activity-pulse-quiet-ms */
+    const bool spinning = tab->title_from_agent &&
+        tab_title_busy(term->window_title);
+    const bool working = state == TAB_ACTIVITY_WORKING || spinning;
+    *entry = (struct agent_report_entry){
+        .id = tab->agent_id,
+        .agent = tab->agent,
+        .color = tab->fg_activity_color,
+        .state = working ? AGENT_REPORT_WORKING : AGENT_REPORT_DONE,
+        .since = working
+            ? tab->desk.run_start
+            : now - tab_activity_done_age(&tab->desk, now, quiet_ms),
+        .title = tab->title,
+        .window = win->tag,
+        .shown = tab_shown(win, tab),
+    };
+    return true;
+}
+
+bool
+tab_run(struct wayland *wayl, const char *path)
+{
+    /* The focused window, else the first one */
+    struct terminal *target = NULL;
+    tll_foreach(wayl->terms, it) {
+        struct terminal *term = it->item;
+        if (term->window == NULL)
+            continue;
+        if (target == NULL || term->window->is_activated) {
+            target = term;
+            if (term->window->is_activated)
+                break;
+        }
+    }
+    if (target == NULL)
+        return false;
+
+    /* The window's shown tab, for the cwd */
+    struct wl_window *win = target->window;
+    if (win->tab_bar.active != NULL && win->tab_bar.active->term != NULL)
+        target = win->tab_bar.active->term;
+
+    char *argv[] = {(char *)path, NULL};
+    return tab_spawn(target, 1, argv);
+}
+
+bool
+tab_agent_seen(struct wayland *wayl, uint32_t id)
+{
+    const int64_t now = now_ms();
+    tll_foreach(wayl->terms, it) {
+        struct terminal *term = it->item;
+        struct wl_window *win = term->window;
+        struct tab *tab = find_tab(win, term);
+        if (tab == NULL || tab->agent_id != id || !tab_shown(win, tab))
+            continue;
+
+        const uint32_t quiet_ms = term->conf->tab_bar.activity_pulse_quiet_ms;
+        const enum tab_activity_state state =
+            tab_activity_state(&tab->desk, now, quiet_ms);
+        if (state != TAB_ACTIVITY_FINISHED && state != TAB_ACTIVITY_DONE)
+            return false;
+
+        /* Shown for an instant, as a focus would: the run counts as seen,
+         * and anything after it is new */
+        tab_activity_set_visible(&tab->desk, true, now);
+        update_desk_visibility(win, tab, now);
+        return true;
+    }
+    return false;
+}
+
+void
+tab_pointer_over(struct wl_window *win)
+{
+    struct tab_bar *tb = &win->tab_bar;
+    struct tab *tab = tb->split_mode
+        ? tab_at_index(win, tb->split_hovered) : tb->active;
+    if (tab == NULL || tab->term == NULL)
+        return;
+
+    struct wayland *wayl = tab->term->wl;
+    if (tab_agent_seen(wayl, tab->agent_id))
+        agent_status_changed(wayl->agent_status);
+}
+
+bool
+tab_agent_focus(struct wayland *wayl, uint32_t id)
+{
+    tll_foreach(wayl->terms, it) {
+        struct terminal *term = it->item;
+        struct wl_window *win = term->window;
+        const struct tab *tab = find_tab(win, term);
+        if (tab == NULL || tab->agent_id != id)
+            continue;
+
+        /* In split mode every pane is already shown; focus it anyway */
+        tab_switch_to(win, tab_index_of(win, term));
+        return true;
+    }
+    return false;
 }

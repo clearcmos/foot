@@ -2623,6 +2623,9 @@ wl_pointer_enter(void *data, struct wl_pointer *wl_pointer,
         win->tab_bar.dirty = true;
     }
 
+    if (term->active_surface == TERM_SURF_GRID)
+        tab_pointer_over(win);
+
     if (touch_is_active(seat))
         return;
 
@@ -2828,6 +2831,9 @@ wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
     int button = 0;
     bool send_to_client = false;
     bool is_on_button = false;
+
+    if (surf_kind == TERM_SURF_GRID)
+        tab_pointer_over(win);
 
     /* If current surface is a button, check if pointer was on it
        *before* the motion event */

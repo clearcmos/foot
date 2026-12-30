@@ -23,6 +23,7 @@
 #define LOG_ENABLE_DBG 0
 #include "log.h"
 
+#include "agent-status.h"
 #include "async.h"
 #include "commands.h"
 #include "config.h"
@@ -302,11 +303,14 @@ fdm_ptmx(struct fdm *fdm, int fd, int events, void *data)
 
         xassert(term->interactive_resizing.grid == NULL);
 
-        /* The tab title and activity indicator follow the PTY output */
-        if (term->window != NULL && term->window->tab_bar.tab_count > 1)
-            tab_on_output(term);
-
+        const uint64_t printed = term->printed;
         vt_from_slave(term, buf, count);
+
+        /* The tab title, the activity indicator and the agent status
+         * report follow the PTY output. A window with one tab still has
+         * its tab, so the report covers it. */
+        if (term->window != NULL)
+            tab_on_output(term, term->printed != printed);
 
         /* The grid changed under any hovered URL; re-detect on next motion */
         urls_hover_clear(term);
@@ -2112,6 +2116,9 @@ term_destroy(struct terminal *term)
             break;
         }
     }
+
+    /* Its line leaves the agent status report */
+    agent_status_changed(term->wl->agent_status);
 
     del_utmp_record(term->conf, term->reaper, term->ptmx);
 
@@ -3984,8 +3991,9 @@ term_set_window_title(struct terminal *term, const char *title)
     render_refresh_title(term);
     term->window_title_has_been_set = true;
 
-    /* A title change is a good moment to re-read the shell's cwd */
-    tab_refresh_title(term);
+    /* An agent's title can name the tab; a shell's retitle is also a good
+     * moment to re-read its cwd */
+    tab_on_window_title(term);
 }
 
 void
